@@ -1,0 +1,9 @@
+{
+  "name": "ultraview",
+  "version": "0.1.0",
+  "description": "An all-in-one Claude Code dashboard: token usage, accounts, subagents, Rust builds and the working copy's diff, in terminal panes and on a web page you can open from your phone.",
+  "author": { "name": "Eli-Zac" },
+  "license": "MIT",
+  "homepage": "https://github.com/Eli-Zac/ultraview",
+  "types": "./types/index.d.ts"
+}

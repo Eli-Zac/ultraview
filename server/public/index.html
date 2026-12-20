@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0d1117">
+  <title>Ultraview</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><img src="/icon.svg" alt="" width="22" height="22"><span>Ultraview</span></div>
+    <nav class="jump">
+      <a href="#tokens">Statistics</a>
+      <a href="#accounts">Accounts</a>
+      <a href="#agents">Agents</a>
+      <a href="#builds">Builds</a>
+      <a href="#diff">Diff</a>
+    </nav>
+    <div class="session-title" id="session-title"></div>
+    <button class="btn quiet" id="open-settings" type="button">settings</button>
+    <div class="link" id="link"><span class="dot"></span><span id="link-text">Connecting…</span></div>
+  </header>
+
+  <main class="grid" id="main" hidden>
+    <section class="card" id="tokens"><h2>Statistics</h2><div class="body"></div></section>
+    <section class="card" id="builds"><h2>Builds</h2><div class="body"></div></section>
+    <section class="card" id="accounts"><h2>Accounts</h2><div class="body"></div></section>
+    <section class="card wide" id="agents">
+      <h2>Agents</h2>
+      <div class="body"></div>
+      <!-- Outside the part drawn again on each update, so typing keeps its cursor. -->
+      <form class="agent-form" id="agent-form" autocomplete="off">
+        <div class="completions" id="completions" role="listbox" hidden></div>
+        <div class="attachments" id="attachments" hidden></div>
+        <span class="caret">&gt;</span>
+        <textarea id="agent-input" rows="1" aria-label="Message" spellcheck="false"></textarea>
+        <button class="btn quiet" id="mic" type="button" aria-pressed="false">mic</button>
+        <button class="btn" type="submit">Send</button>
+      </form>
+    </section>
+    <section class="card wide" id="diff"><h2>Diff</h2><div class="body"></div></section>
+  </main>
+
+  <div class="login" id="login" hidden>
+    <form class="login-box" id="login-form">
+      <img src="/icon.svg" alt="" width="40" height="40">
+      <h1>Ultraview</h1>
+      <p>Enter the PIN set in Claude Code.</p>
+      <input id="pin" type="password" inputmode="numeric" autocomplete="current-password" placeholder="PIN" required>
+      <button type="submit">Open</button>
+      <p class="error" id="login-error"></p>
+    </form>
+  </div>
+
+  <div class="overlay" id="settings" hidden>
+    <div class="overlay-box" role="dialog" aria-labelledby="settings-title">
+      <h1 id="settings-title">settings</h1>
+      <div class="spread"><span>Sound effects</span><button class="btn" id="sound-on" type="button"></button></div>
+      <div class="spread"><span>Say what happened</span><button class="btn" id="voice-on" type="button"></button></div>
+      <label class="spread"><span>Volume</span><input type="range" id="volume" min="0" max="100" step="5"></label>
+      <p class="muted small">Sounds play on this device, and each browser keeps its own choice.</p>
+      <label class="spread events-head"><span>Microphone</span><select id="mic-device"></select></label>
+      <div class="spread events-head"><span>Play a sound for</span><span><button class="btn quiet" id="all-on" type="button">all on</button> <button class="btn quiet" id="all-off" type="button">all off</button></span></div>
+      <div id="event-list"></div>
+      <div class="spread"><span></span><button class="btn" id="close-settings" type="button">close</button></div>
+    </div>
+  </div>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+</body>
+</html>

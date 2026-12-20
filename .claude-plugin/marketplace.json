@@ -1,0 +1,6 @@
+{
+  "name": "ultraview",
+  "owner": { "name": "Eli-Zac" },
+  "metadata": { "description": "Ultraview, an all-in-one Claude Code dashboard in the terminal and the browser." },
+  "plugins": [{ "name": "ultraview", "source": "./" }]
+}
