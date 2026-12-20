@@ -185,17 +185,21 @@ function newCard(id: string, now: number, fields: Partial<AgentCard> = {}): Agen
   }
 }
 
+/** A card that has just started running begins a new run: its clock and streamed count start over. */
+const withRun = (before: AgentCard | undefined, after: AgentCard, now: number): AgentCard =>
+  after.status === 'running' && before?.status !== 'running' ? { ...after, runAt: now, streamed: 0 } : after
+
 async function patch($: EngineInterface, id: string, fn: (c: AgentCard) => AgentCard, create?: Partial<AgentCard>) {
+  const now = await $.clock.now()
   if (id === MAIN) {
-    await update($, mainCard, fn)
+    await update($, mainCard, c => withRun(c, fn(c), now))
     return
   }
-  const now = await $.clock.now()
   await update($, agents, list => {
     const i = list.findIndex(c => c.id === id)
-    if (i === -1) return [...list, fn(newCard(id, now, create))]
+    if (i === -1) return [...list, withRun(undefined, fn(newCard(id, now, create)), now)]
     const next = list.slice()
-    next[i] = fn(list[i]!)
+    next[i] = withRun(list[i], fn(list[i]!), now)
     return next
   })
 }
@@ -239,7 +243,7 @@ async function flush($: EngineInterface, id: string, force = false) {
   await patch($, id, c => {
     let card = c
     if (card.liveKind !== 'none' && card.liveKind !== b.kind) card = settleLive(card)
-    return { ...card, liveKind: b.kind, live: (card.live + b.text).slice(-TEXT_MAX) }
+    return { ...card, liveKind: b.kind, live: (card.live + b.text).slice(-TEXT_MAX), streamed: (card.streamed ?? 0) + b.text.length }
   })
 }
 
@@ -289,6 +293,8 @@ export async function agentsSnapshot($: EngineInterface) {
     ...c,
     isActive: isActive(c.status),
     elapsed: elapsed((c.endedAt ?? now) - c.startedAt),
+    // Whole seconds into the current run, so the page's working line changes once a second.
+    runSec: c.status === 'running' && c.runAt ? Math.floor((now - c.runAt) / 1000) : 0,
     model: c.model ? shortModel(c.model) : undefined,
     log: c.log.slice(-WEB_LOG),
   }))

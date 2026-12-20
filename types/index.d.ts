@@ -107,6 +107,10 @@ export type AgentCard = {
   log: BoardLine[]
   live: string
   liveKind: 'text' | 'think' | 'none'
+  /** When the current run began (it last went from idle to running); absent before the first. */
+  runAt?: number
+  /** Characters streamed in the current run, for the working line's token estimate. */
+  streamed?: number
 }
 
 // ---------- builds ----------
@@ -178,15 +182,7 @@ export type ServerState = {
 
 declare module 'claude-code' {
   interface PluginState {
-    /** The token-visualiser plugin's figures, read once to carry a session's totals over. */
-    'token-visualiser': {
-      samples: Shaped<Sample[]>
-      totals: Shaped<Totals>
-      spent: Shaped<Spent>
-    }
     ultraview: {
-      /** Set once the token-visualiser plugin's figures were taken over in this session. */
-      tookOver: boolean
       /** The main conversation's own log, shown first among the agents on the web page. */
       main: Shaped<AgentCard>
       samples: Shaped<Sample[]>

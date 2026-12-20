@@ -17,8 +17,7 @@ your phone or another device on your network.
 | **Builds** | Cargo builds Claude runs, with a progress bar, what is compiling, the log's end and your average build time (Android builds in one half, desktop builds in the other) | The same |
 | **Diff** | Claude Code's own diff view | Every changed file in the working copy, with its patch |
 
-The status line shows the session's token count and context fill. Ultraview
-can carry over the figures of the `token-visualiser` mod when it finds them.
+The status line shows the session's token count and context fill.
 
 ## Install
 

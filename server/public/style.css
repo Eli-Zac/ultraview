@@ -327,6 +327,9 @@ button, input { font: inherit; }
 /* A pasted picture named in a message, and its preview by the pointer. */
 .image-ref { color: var(--accent); text-decoration: underline dotted; text-underline-offset: 3px; cursor: zoom-in; }
 .image-preview { position: fixed; top: 0; left: 0; z-index: 30; max-width: min(520px, 60vw); max-height: 60vh; border: 1px solid var(--line-hi); background: var(--bg); box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55); pointer-events: none; }
+.working { flex: none; min-height: 1.5em; line-height: 1.5; padding: 2px 0 0 4px; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.working .spark-glyph { display: inline-block; animation: working-spin 2.4s steps(4) infinite; }
+@keyframes working-spin { 0% { opacity: 1 } 50% { opacity: 0.35 } 100% { opacity: 1 } }
 .log .task { margin-top: 6px; font-size: 0.92em; color: var(--dim); }
 .log .task > .dot { color: var(--good); }
 .log .task.err, .log .task.err > .dot { color: var(--bad); }

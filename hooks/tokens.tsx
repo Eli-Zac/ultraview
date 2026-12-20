@@ -32,34 +32,6 @@ const meter = atom(
   { shape: 'meter-1' },
 )
 const spent = atom({ plugin: 'ultraview', key: 'spent' } as const, { base: 0, seen: 0 } as Spent, { shape: 'spent-1' })
-const tookOver = atom({ plugin: 'ultraview', key: 'tookOver' } as const, false)
-
-/** A value the token-visualiser plugin stored, whether or not it came wrapped with its shape. */
-function unwrap<T>(stored: unknown): T | undefined {
-  if (stored && typeof stored === 'object' && 'shape' in stored && 'value' in stored) {
-    return (stored as { value: T }).value
-  }
-  return stored as T | undefined
-}
-
-/**
- * Carries a session's figures over from the token-visualiser plugin this
- * replaces, once per conversation. That plugin counted every request this
- * one did while both ran, so its figures replace these when they hold more.
- */
-async function takeOver($: EngineInterface) {
-  if (await read($, tookOver)) return
-  const theirTotals = unwrap<Totals>((await $.state.get({ plugin: 'token-visualiser', key: 'totals' })).value)
-  if (!theirTotals || theirTotals.requests === 0) return
-  if (theirTotals.requests >= (await read($, totals)).requests) {
-    const theirSpent = unwrap<Spent>((await $.state.get({ plugin: 'token-visualiser', key: 'spent' })).value)
-    const theirSamples = unwrap<Sample[]>((await $.state.get({ plugin: 'token-visualiser', key: 'samples' })).value)
-    await update($, totals, () => theirTotals, { lasts: 'transcript' })
-    if (theirSpent) await update($, spent, () => theirSpent, { lasts: 'transcript' })
-    if (theirSamples) await update($, samples, () => theirSamples.slice(-KEEP))
-  }
-  await update($, tookOver, () => true, { lasts: 'transcript' })
-}
 
 // The animation lives in module variables: a reload starts it over, empty.
 const stream = new TokenStream()
@@ -150,11 +122,6 @@ export async function tokensSnapshot($: EngineInterface) {
 }
 
 export async function startTokens($: EngineInterface) {
-  try {
-    await takeOver($)
-  } catch {
-    // Nothing to carry over: the token-visualiser plugin never ran here.
-  }
   try {
     const u = await $.session.usage()
     await update($, meter, m => ({

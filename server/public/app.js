@@ -551,7 +551,7 @@ function drawAgents(list) {
 
   let pane = body.querySelector(':scope > .agent-pane')
   if (!pane) {
-    pane = h('div', { class: 'agent-pane' }, h('div', { class: 'tabs', role: 'tablist' }), h('article', { class: 'agent' }, h('header', {}), h('div', { class: 'log' })))
+    pane = h('div', { class: 'agent-pane' }, h('div', { class: 'tabs', role: 'tablist' }), h('article', { class: 'agent' }, h('header', {}), h('div', { class: 'log' }), h('div', { class: 'working' })))
     body.replaceChildren(pane)
   }
   const tabs = pane.querySelector('.tabs')
@@ -570,6 +570,26 @@ function drawAgents(list) {
   log.dataset.agent = c.id
   patchLog(log, entries.length ? entries : [{ kind: 'info', text: 'Nothing yet.' }])
   if (atBottom) log.scrollTop = log.scrollHeight
+  drawWorking(article.querySelector('.working'), c)
+}
+
+// The line Claude Code shows while it works: a verb, how long, how much has streamed.
+// Its row is always there, empty when idle, so nothing moves as a run starts or ends.
+const WORKING_VERBS = ['Precipitating', 'Cogitating', 'Pondering', 'Ruminating', 'Churning', 'Percolating', 'Noodling', 'Simmering', 'Conjuring', 'Marinating', 'Brewing', 'Tinkering', 'Whirring', 'Spelunking', 'Musing']
+
+function duration(sec) {
+  const m = Math.floor(sec / 60)
+  const hr = Math.floor(m / 60)
+  return hr ? `${hr}h ${m % 60}m` : m ? `${m}m ${sec % 60}s` : `${sec}s`
+}
+
+function drawWorking(el, c) {
+  if (c.status !== 'running') return el.replaceChildren()
+  // One verb per run, kept while it lasts.
+  const verb = WORKING_VERBS[(c.runAt || 0) % WORKING_VERBS.length]
+  const tokens = Math.round((c.streamed || 0) / 4)
+  const parts = [duration(c.runSec || 0), tokens ? `↓ ${fmt(tokens)} tokens` : null].filter(Boolean)
+  el.replaceChildren(h('span', { class: 'spark-glyph' }, '✻'), ` ${verb}… `, h('span', { class: 'muted' }, `(${parts.join(' · ')})`))
 }
 
 /** Makes the log's lines match `entries`, reusing every line that has not changed. */
