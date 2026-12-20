@@ -553,6 +553,7 @@ function drawAgents(list) {
   if (!pane) {
     pane = h('div', { class: 'agent-pane' }, h('div', { class: 'tabs', role: 'tablist' }), h('article', { class: 'agent' }, h('header', {}), h('div', { class: 'log' }), h('div', { class: 'working' })))
     body.replaceChildren(pane)
+    followLog(pane.querySelector('.log'))
   }
   const tabs = pane.querySelector('.tabs')
   const across = tabs.scrollLeft
@@ -565,12 +566,31 @@ function drawAgents(list) {
   const log = article.querySelector('.log')
   const entries = c.liveKind !== 'none' && c.live ? [...c.log, { kind: c.liveKind === 'think' ? 'think' : 'text', text: c.live }] : c.log
   const otherAgent = log.dataset.agent !== c.id
-  const atBottom = otherAgent || log.scrollHeight - log.scrollTop - log.clientHeight < 8
-  if (otherAgent) log.replaceChildren()
+  if (otherAgent) {
+    log.replaceChildren()
+    log.dataset.stuck = '1'
+  }
   log.dataset.agent = c.id
   patchLog(log, entries.length ? entries : [{ kind: 'info', text: 'Nothing yet.' }])
-  if (atBottom) log.scrollTop = log.scrollHeight
+  if (log.dataset.stuck) log.scrollTop = log.scrollHeight
   drawWorking(article.querySelector('.working'), c)
+}
+
+/**
+ * Keeps a log at its newest line for as long as the person has not scrolled
+ * up. Whether it is following is remembered from their scrolling, not
+ * measured at each update: the working line under the log grows and shrinks
+ * it, which would otherwise read as scrolled up and stop the following.
+ */
+function followLog(log) {
+  log.dataset.stuck = '1'
+  log.addEventListener('scroll', () => {
+    if (log.scrollHeight - log.scrollTop - log.clientHeight < 8) log.dataset.stuck = '1'
+    else delete log.dataset.stuck
+  })
+  new ResizeObserver(() => {
+    if (log.dataset.stuck) log.scrollTop = log.scrollHeight
+  }).observe(log)
 }
 
 // The line Claude Code shows while it works: a verb, how long, how much has streamed.
