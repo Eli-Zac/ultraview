@@ -583,13 +583,32 @@ function duration(sec) {
   return hr ? `${hr}h ${m % 60}m` : m ? `${m}m ${sec % 60}s` : `${sec}s`
 }
 
+// "Running 1 shell command · 20s…" and what it runs, while tool calls are under way.
+function toolingLines(c) {
+  const list = c.tooling || []
+  if (!list.length) return []
+  const shell = list.every(t => t.tool === 'Bash')
+  const what = list.length === 1 ? (shell ? 'shell command' : 'tool') : shell ? 'shell commands' : 'tools'
+  const oldest = Math.max(...list.map(t => t.sec))
+  return [
+    h('div', {}, `Running ${list.length} ${what} · ${duration(oldest)}…`),
+    ...list.map(t => h('div', { class: 'muted tooling-item' }, `└ ${t.label}`)),
+  ]
+}
+
 function drawWorking(el, c) {
-  if (c.status !== 'running') return el.replaceChildren()
+  // Compacting the conversation shows its own line, as Claude Code does.
+  const compacting = Boolean(c.compactAt)
+  const tools = toolingLines(c)
+  if (!compacting && c.status !== 'running') return el.replaceChildren(...tools)
   // One verb per run, kept while it lasts.
-  const verb = WORKING_VERBS[(c.runAt || 0) % WORKING_VERBS.length]
-  const tokens = Math.round((c.streamed || 0) / 4)
-  const parts = [duration(c.runSec || 0), tokens ? `↓ ${fmt(tokens)} tokens` : null].filter(Boolean)
-  el.replaceChildren(h('span', { class: 'spark-glyph' }, '✻'), ` ${verb}… `, h('span', { class: 'muted' }, `(${parts.join(' · ')})`))
+  const verb = compacting ? 'Compacting conversation' : WORKING_VERBS[(c.runAt || 0) % WORKING_VERBS.length]
+  const tokens = Math.round((compacting ? c.compactChars || 0 : c.streamed || 0) / 4) + (compacting ? 0 : c.outDone || 0)
+  const parts = [duration(compacting ? c.compactSec || 0 : c.runSec || 0), tokens ? `↓ ${fmt(tokens)} tokens` : null].filter(Boolean)
+  el.replaceChildren(
+    h('div', {}, h('span', { class: 'spark-glyph' }, '✻'), ` ${verb}… `, h('span', { class: 'muted' }, `(${parts.join(' · ')})`)),
+    ...tools,
+  )
 }
 
 /** Makes the log's lines match `entries`, reusing every line that has not changed. */
@@ -737,23 +756,35 @@ composer.addEventListener('keydown', e => {
 composer.addEventListener('blur', () => (completionList.hidden = true))
 composer.addEventListener('focus', updateCompletions)
 
+let sending = false
+
 document.getElementById('agent-form').addEventListener('submit', async e => {
   e.preventDefault()
   const typed = composer.value.trim()
-  if ((!typed && attached.length === 0) || composerFor === null) return
+  // One send at a time: a second Enter or click while the first is on its way must not send it again.
+  if (sending || (!typed && attached.length === 0) || composerFor === null) return
   const to = composerFor
   const isCommand = to === 'main' && typed.startsWith('/') && attached.length === 0
   // Pictures go as paths Claude opens with Read: a mod sends text alone.
   const text = [typed, ...attached.map(a => `[Image: ${a.path}]`)].filter(Boolean).join('\n')
+  const pictures = attached
+  sending = true
+  // The box empties at once; a failed send puts the words and pictures back.
+  composer.value = ''
+  fitComposer()
+  attached = []
+  drawAttached()
+  updateCompletions()
   const r = await act('agents', isCommand ? 'command' : 'message', { agentId: to, text }, e.submitter)
+  sending = false
   if (r.ok) {
     drafts.delete(to)
-    if (composerFor === to) {
-      composer.value = ''
-      fitComposer()
-    }
-    clearAttached()
-    updateCompletions()
+    for (const a of pictures) URL.revokeObjectURL(a.url)
+  } else if (composerFor === to && composer.value === '') {
+    composer.value = typed
+    attached = pictures
+    drawAttached()
+    fitComposer()
   }
 })
 

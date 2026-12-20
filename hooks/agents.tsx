@@ -187,7 +187,7 @@ function newCard(id: string, now: number, fields: Partial<AgentCard> = {}): Agen
 
 /** A card that has just started running begins a new run: its clock and streamed count start over. */
 const withRun = (before: AgentCard | undefined, after: AgentCard, now: number): AgentCard =>
-  after.status === 'running' && before?.status !== 'running' ? { ...after, runAt: now, streamed: 0 } : after
+  after.status === 'running' && before?.status !== 'running' ? { ...after, runAt: now, streamed: 0, outDone: 0 } : after
 
 async function patch($: EngineInterface, id: string, fn: (c: AgentCard) => AgentCard, create?: Partial<AgentCard>) {
   const now = await $.clock.now()
@@ -203,6 +203,11 @@ async function patch($: EngineInterface, id: string, fn: (c: AgentCard) => Agent
     return next
   })
 }
+
+/** A message sent while Claude works, as the log shows it until Claude takes it up. */
+const promptLine = (text: string) => `> ${clip(text.trim(), 600)}`
+const QUEUED = '⏳ queued: '
+const queuedLine = (text: string) => QUEUED + clip(text.trim(), 600)
 
 const pushLog = (c: AgentCard, line: BoardLine): AgentCard => {
   let log = [...c.log, line].slice(-MAX_LOG)
@@ -231,6 +236,8 @@ const settleLive = (c: AgentCard): AgentCard => {
 
 // Module-level buffers for streaming text (flushed to state on a throttle).
 const buf = new Map<string, { kind: 'text' | 'think'; text: string }>()
+// Characters of tool-call arguments streamed since the last flush: output the model wrote, not shown as text.
+const inputChars = new Map<string, number>()
 let lastFlush = 0
 
 async function flush($: EngineInterface, id: string, force = false) {
@@ -238,12 +245,17 @@ async function flush($: EngineInterface, id: string, force = false) {
   if (!force && now - lastFlush < 120) return
   lastFlush = now
   const b = buf.get(id)
+  const args = inputChars.get(id) ?? 0
   buf.delete(id)
-  if (!b) return
+  inputChars.delete(id)
+  if (!b && args === 0) return
   await patch($, id, c => {
     let card = c
-    if (card.liveKind !== 'none' && card.liveKind !== b.kind) card = settleLive(card)
-    return { ...card, liveKind: b.kind, live: (card.live + b.text).slice(-TEXT_MAX), streamed: (card.streamed ?? 0) + b.text.length }
+    if (b && card.liveKind !== 'none' && card.liveKind !== b.kind) card = settleLive(card)
+    const streamed = (card.streamed ?? 0) + (b?.text.length ?? 0) + args
+    return b
+      ? { ...card, liveKind: b.kind, live: (card.live + b.text).slice(-TEXT_MAX), streamed }
+      : { ...card, streamed }
   })
 }
 
@@ -295,6 +307,8 @@ export async function agentsSnapshot($: EngineInterface) {
     elapsed: elapsed((c.endedAt ?? now) - c.startedAt),
     // Whole seconds into the current run, so the page's working line changes once a second.
     runSec: c.status === 'running' && c.runAt ? Math.floor((now - c.runAt) / 1000) : 0,
+    tooling: (c.tooling ?? []).map(t => ({ tool: t.tool, label: t.label, sec: Math.floor((now - t.at) / 1000) })),
+    compactSec: c.compactAt ? Math.floor((now - c.compactAt) / 1000) : 0,
     model: c.model ? shortModel(c.model) : undefined,
     log: c.log.slice(-WEB_LOG),
   }))
@@ -336,7 +350,9 @@ export async function agentsAct($: EngineInterface, action: string, args: Record
       // The main session takes it as a prompt, joining the turn under way if there is one.
       if (agentId === MAIN) await $.prompt.submit({ text, asUser: true, wait: false })
       else await $.session.send({ to: { agentId }, text })
-      await patch($, agentId, c => pushLog(c, { kind: 'info', text: `✉ ${clip(text, 300)}` }))
+      if (agentId !== MAIN) await patch($, agentId, c => pushLog(c, { kind: 'info', text: `✉ ${clip(text, 300)}` }))
+      // Waiting while Claude is busy, else straight into the log: a prompt a plugin sends may not pass the prompt hook.
+      else await patch($, MAIN, c => pushLog(c, { kind: 'info', text: c.status === 'running' ? queuedLine(text) : promptLine(text) }))
       return { ok: true, note: 'Message sent.' }
     } catch (err) {
       return { ok: false, note: `Could not send: ${errorText(err)}` }
@@ -398,7 +414,20 @@ export async function startAgents($: EngineInterface) {
 /** Streams an agent's model output onto its card, the main conversation's onto its own. */
 export async function watchAgent($: EngineInterface, e: TurnStepInput): Promise<StepWatch> {
   const id = e.agentId ?? MAIN
-  await patch($, id, c => ({ ...c, model: e.model || c.model, status: id === MAIN ? 'running' : c.status }))
+  // While compacting, the summary's own request (an id no agent list names) counts toward the compacting line, not a card.
+  if (e.agentId !== undefined && (await read($, mainCard)).compactAt && !(await read($, agents)).some(c => c.id === e.agentId)) {
+    return {
+      async chunk(chunk) {
+        const n = chunk.kind === 'text' || chunk.kind === 'thinking' ? chunk.text.length : chunk.kind === 'input' ? chunk.json.length : 0
+        if (n > 0) await update($, mainCard, c => ({ ...c, compactChars: (c.compactChars ?? 0) + n }))
+      },
+      async end() {},
+    }
+  }
+  // A step takes up whatever was waiting in the queue: those lines become prompts.
+  const taken = (c: AgentCard): AgentCard =>
+    id === MAIN ? { ...c, log: c.log.map(l => (l.text.startsWith(QUEUED) ? { ...l, text: '> ' + l.text.slice(QUEUED.length) } : l)) } : c
+  await patch($, id, c => ({ ...taken(c), model: e.model || c.model, status: id === MAIN ? 'running' : c.status }))
   return {
     async chunk(chunk) {
       if (chunk.kind === 'text' || chunk.kind === 'thinking') {
@@ -410,17 +439,26 @@ export async function watchAgent($: EngineInterface, e: TurnStepInput): Promise<
           buf.set(id, { kind, text: chunk.text })
         }
         await flush($, id)
+      } else if (chunk.kind === 'input') {
+        inputChars.set(id, (inputChars.get(id) ?? 0) + chunk.json.length)
+        await flush($, id)
       } else if (chunk.kind === 'tool') {
         await flush($, id, true)
         await patch($, id, c => settleLive(c))
       } else if (chunk.kind === 'stop') {
         await flush($, id, true)
-        await patch($, id, c => withUsage(settleLive(c), chunk.usage))
+        // The API's own count replaces the estimate for this step.
+        await patch($, id, c => ({
+          ...withUsage(settleLive(c), chunk.usage),
+          outDone: (c.outDone ?? 0) + (chunk.usage?.output_tokens ?? 0),
+          streamed: chunk.usage ? 0 : c.streamed,
+        }))
       }
     },
     async end(result) {
       await flush($, id, true)
       await patch($, id, c => withUsage(settleLive(c), result.usage))
+      inputChars.delete(id)
     },
   }
 }
@@ -460,11 +498,40 @@ export function installAgents(on: On) {
     return r
   })
 
+  // The conversation is summarised: the main card shows "Compacting conversation…" until it ends.
+  on('session.compact', async ($, e, next) => {
+    if (e.agentId !== undefined || e.trigger === 'precompute') return next(e)
+    const now = await $.clock.now()
+    await update($, mainCard, c => ({ ...c, compactAt: now, compactChars: 0 }))
+    try {
+      return await next(e)
+    } finally {
+      await update($, mainCard, c => ({ ...c, compactAt: undefined, compactChars: undefined }))
+    }
+  })
+
+  // A turn begins: the working line's clock and count start with it, as Claude Code's own do.
+  on('turn.start', async ($, e, next) => {
+    const now = await $.clock.now()
+    await patch($, e.agentId ?? MAIN, c => ({ ...c, runAt: now, streamed: 0, outDone: 0 }))
+    return next(e)
+  })
+
   // What the person asks the main session.
   on('prompt.submit', async ($, e, next) => {
-    const r = await next(e)
-    if (e.text.trim()) await patch($, MAIN, c => pushLog(settleLive(c), { kind: 'info', text: `> ${clip(e.text.trim(), 600)}` }))
-    return r
+    // Fires when the message is typed, even if Claude is busy and it only joins the queue. Queued, it is
+    // shown waiting and turns into a prompt line when Claude's next step takes it; a message the person
+    // pulls back to edit never gets that far and is dropped when the turn ends.
+    if (e.text.trim()) {
+      const line = promptLine(e.text)
+      const waiting = queuedLine(e.text)
+      await patch($, MAIN, c => {
+        // Already logged when it was sent from the page.
+        if (c.log.slice(-3).some(l => l.text === line || l.text === waiting)) return c
+        return pushLog(settleLive(c), { kind: 'info', text: c.status === 'running' ? waiting : line })
+      })
+    }
+    return next(e)
   })
 
   // Tool calls, in a subagent or the main session.
@@ -484,7 +551,19 @@ export function installAgents(on: On) {
     await patch($, id, c =>
       pushLog({ ...settleLive(c), tools: c.tools + 1, status: 'running' }, { kind: 'tool', text: '▸ ' + label }),
     )
-    const ran = await next(e)
+    const began = await $.clock.now()
+    await patch($, id, c => ({ ...c, tooling: [...(c.tooling ?? []), { tool: e.tool, label, at: began }] }))
+    let ran: Awaited<ReturnType<typeof next>>
+    try {
+      ran = await next(e)
+    } finally {
+      // Off the running list the moment the call ends, whether it returned or threw.
+      await patch($, id, c => {
+        const list = c.tooling ?? []
+        const i = list.findIndex(t => t.at === began && t.label === label)
+        return { ...c, tooling: i === -1 ? list : list.filter((_, j) => j !== i) }
+      })
+    }
     if (ran.deny !== undefined) {
       await patch($, id, c => pushLog(c, { kind: 'err', text: `✗ refused: ${shapeOutput(ran.deny)}` }))
     } else if (ran.isError) {
@@ -503,7 +582,8 @@ export function installAgents(on: On) {
     if (e.reason === 'error') await noteEvent($, 'api-error', id === undefined ? 'The main session hit an API error.' : 'A subagent hit an API error.')
     if (id === undefined) {
       buf.delete(MAIN)
-      await patch($, MAIN, c => ({ ...withUsage(settleLive(c), e.usage), status: 'idle' }))
+      // Still queued at the end: never delivered (pulled back to edit), so not logged as sent.
+      await patch($, MAIN, c => ({ ...withUsage(settleLive(c), e.usage), log: c.log.filter(l => !l.text.startsWith(QUEUED)), status: 'idle' }))
       if (e.reason === 'answer') await noteEvent($, 'done', 'Claude finished.')
     } else {
       const name = (await read($, agents)).find(c => c.id === id)?.description ?? 'A subagent'

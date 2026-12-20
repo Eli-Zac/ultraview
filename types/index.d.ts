@@ -111,6 +111,14 @@ export type AgentCard = {
   runAt?: number
   /** Characters streamed in the current run, for the working line's token estimate. */
   streamed?: number
+  /** Output tokens the API reported for the run's finished steps; `streamed` covers the step under way. */
+  outDone?: number
+  /** Tool calls under way now, oldest first: the tool's name, its one-line label and when it began. */
+  tooling?: { tool: string; label: string; at: number }[]
+  /** When the conversation began compacting; absent otherwise. */
+  compactAt?: number
+  /** Characters the summary has streamed so far, for the compacting line's token estimate. */
+  compactChars?: number
 }
 
 // ---------- builds ----------
