@@ -133,7 +133,10 @@ export type Build = {
   startedAt: number
   /** Set once it has ended. */
   endedAt: number
-  status: 'running' | 'ok' | 'failed'
+  /** 'stopped': ended before cargo said how it went. */
+  status: 'running' | 'ok' | 'failed' | 'stopped'
+  /** The background task running it, for TaskStop. */
+  taskId?: string
   /** Cargo's own bar: units done of all. */
   done: number
   total: number

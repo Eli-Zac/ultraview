@@ -110,7 +110,7 @@ function watch($: EngineInterface, slot: Slot, id: string, log: string, started:
   stops[slot]?.()
   let size = -1
   let appSize = -1
-  let changedAt = Date.now()
+  let changedAt = started
   const poll = async (isEnd: boolean) => {
     const at = await $.clock.now()
     const current = (await read($, builds))[slot]
@@ -122,7 +122,8 @@ function watch($: EngineInterface, slot: Slot, id: string, log: string, started:
       const stat = await $.fs.stat(log)
       if (stat.size !== size) {
         size = stat.size
-        changedAt = at
+        // When it was written, not seen: a reload must not restart the wait.
+        changedAt = Math.max(changedAt, stat.mtimeMs)
       }
       // A log another build wrote first: only this build's part of it.
       const offset = Math.max(from, stat.size - 256 * 1024)
@@ -139,7 +140,7 @@ function watch($: EngineInterface, slot: Slot, id: string, log: string, started:
         if (stat.mtimeMs >= started - 1000) {
           if (stat.size !== appSize) {
             appSize = stat.size
-            changedAt = at
+            changedAt = Math.max(changedAt, stat.mtimeMs)
           }
           app = appStage(await $.fs.read(current.appLog))
         }
@@ -152,12 +153,11 @@ function watch($: EngineInterface, slot: Slot, id: string, log: string, started:
     // A background build ends when its log says so and goes quiet. A build
     // script ends when Gradle says so; until then it is installing.
     const quiet = current.appLog ? 10 * 60 * 1000 : slot === 'phone' ? 60 * 1000 : 4000
-    const isOver =
-      isEnd ||
-      !!app?.done ||
-      (seen.hasFailed && idle > 4000) ||
-      (seen.isFinished && idle > quiet) ||
-      idle > 20 * 60 * 1000
+    const isDone = isEnd || !!app?.done || (seen.hasFailed && idle > 4000) || (seen.isFinished && idle > quiet)
+    // Silent this long without a last word: killed, not finished.
+    const isStopped = !isDone && idle > 20 * 60 * 1000
+    const isOver = isDone || isStopped
+    const ended = failed ? ('failed' as const) : isStopped ? ('stopped' as const) : ('ok' as const)
     await update($, builds, all => {
       const b = all[slot]
       if (!b || b.id !== id) return all
@@ -172,16 +172,16 @@ function watch($: EngineInterface, slot: Slot, id: string, log: string, started:
           tail: app ? [...seen.tail.slice(-20), ...app.lines].slice(-200) : seen.tail,
           stage: app?.stage ?? 'rust',
           tasks: app?.tasks ?? 0,
-          ...(isOver ? { status: failed ? ('failed' as const) : ('ok' as const), endedAt: at, building: '' } : {}),
+          ...(isOver ? { status: ended, endedAt: isStopped ? changedAt : at, building: '' } : {}),
         },
       }
     })
     await update($, now, () => at)
     if (isOver) {
       stopThis()
-      // A build that got through counts toward the average; a failed one,
-      // cut short, would only drag it down.
-      if (!failed) await remember($, slot, at - current.startedAt)
+      // A build that got through counts toward the average; one cut short
+      // would only drag it down.
+      if (ended === 'ok') await remember($, slot, at - current.startedAt)
     }
   }
   const timer = $.clock.every(700, () => void poll(false))
@@ -203,10 +203,13 @@ function describe(b: Build, at: number) {
   const onApp = stage !== 'rust'
   const shown = onApp ? { done: Math.min(b.tasks, GRADLE_TASKS), total: GRADLE_TASKS } : { done: b.done, total: b.total }
   const pct = full ? 100 : shown.total > 0 ? Math.floor((shown.done / shown.total) * 100) : 0
-  const color = b.status === 'failed' ? 'error' : b.status === 'ok' ? 'success' : onApp ? BLUE : 'claude'
+  const color =
+    b.status === 'failed' ? 'error' : b.status === 'stopped' ? 'warning' : b.status === 'ok' ? 'success' : onApp ? BLUE : 'claude'
   const head =
     b.status === 'failed'
       ? 'Failed'
+      : b.status === 'stopped'
+        ? 'Stopped'
       : b.status === 'ok'
         ? stage === 'installed'
           ? 'Installed'
@@ -349,7 +352,25 @@ export function installBuilds(on: On) {
     // follows its log until it says it finished. Only a command that really
     // returned ends the build here.
     const result = 'result' in ran ? (ran.result as { backgroundTaskId?: string } | undefined) : undefined
-    if (!e.run_in_background && !result?.backgroundTaskId) await poll(true)
+    const taskId = result?.backgroundTaskId
+    if (taskId) {
+      await update($, builds, all => (all[slot]?.id === e.tool_use_id ? { ...all, [slot]: { ...all[slot], taskId } } : all))
+    } else if (!e.run_in_background) await poll(true)
+    return ran
+  })
+
+  // A build killed with its task writes nothing more: end it here.
+  on('tool.call', { tool: 'TaskStop' }, async ($, e, next) => {
+    const ran = await next(e)
+    const id = e.task_id ?? e.shell_id
+    if (!id || !('result' in ran)) return ran
+    const at = await $.clock.now()
+    for (const slot of ['phone', 'pc'] as const) {
+      const b = (await read($, builds))[slot]
+      if (b?.status !== 'running' || b.taskId !== id) continue
+      stops[slot]?.()
+      await update($, builds, all => ({ ...all, [slot]: { ...b, status: 'stopped' as const, endedAt: at, building: '' } }))
+    }
     return ran
   })
 
